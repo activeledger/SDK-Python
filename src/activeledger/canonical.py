@@ -114,8 +114,22 @@ def _js_key_order(value: dict) -> list:
     """
     indices = []
     others = []
+    seen = set()
     for key, item in value.items():
+        # bool is an int subclass and str(True) is "True"; a float key prints
+        # as Python does ("1.0"), not as JavaScript would. Neither is a safe
+        # guess in a signing path, so only str and int keys are accepted.
+        if isinstance(key, bool) or not isinstance(key, (str, int)):
+            raise TypeError(
+                f"object key {key!r} is a {type(key).__name__}; use str (or int) keys"
+            )
         key = str(key)
+        if key in seen:
+            raise ValueError(
+                f"object key {key!r} appears twice once keys are strings "
+                "(for example 1 and \"1\"); JSON keeps only one of them"
+            )
+        seen.add(key)
         (indices if _is_array_index(key) else others).append((key, item))
     indices.sort(key=lambda pair: int(pair[0]))
     return indices + others

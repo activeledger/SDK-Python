@@ -29,8 +29,9 @@ def test_whole_floats_print_as_integers(reference_messages):
 
 
 def test_key_order_is_insertion_order_not_sorted(reference_messages):
-    # The ledger does not canonicalise key order, so the signer reproduces
-    # whatever order the caller built. These keys are not alphabetical.
+    # The ledger re-stringifies the signed object; JavaScript order applies:
+    # integer-like keys first ascending, then insertion order. These keys are
+    # not integer-like, so insertion order is kept, not alphabetical.
     assert canonical_json({"zebra": 1, "alpha": 2, "middle": 3}) == \
         reference_messages["ordering"]
 

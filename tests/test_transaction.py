@@ -165,11 +165,19 @@ def test_expire_is_written_like_javascript_to_iso_string_and_signed():
     assert b'"$expire":"2027-01-02T01:04:05.678Z"' in signer.signed[0]
 
 
-def test_expire_treats_a_naive_datetime_as_utc():
+def test_expire_refuses_a_naive_datetime():
     from datetime import datetime
 
-    tx = _builder().expire(datetime(2027, 1, 2, 3, 4, 5)).build()
-    assert tx.body["$expire"] == "2027-01-02T03:04:05.000Z"
+    with pytest.raises(ValueError, match="timezone-aware"):
+        _builder().expire(datetime(2027, 1, 2, 3, 4, 5))
+
+
+def test_leader_with_territoriality_is_refused_at_build():
+    with pytest.raises(ValueError, match="territoriality"):
+        _builder().leader().territoriality("node-1").build()
+    # The node tests truthiness, so an empty node id is not "set".
+    assert _builder().leader().territoriality("").build().body["$leader"] is True
+    assert _builder().leader(False).territoriality("node-1").build()
 
 
 def test_leader_is_signed_and_absent_unless_set():

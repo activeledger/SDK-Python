@@ -144,10 +144,16 @@ class TransactionBuilder:
         same signed transaction again is refused with ``Transaction Exists``
         instead of running it twice. ``when`` is written as an ISO 8601 UTC
         string with milliseconds, as JavaScript's ``toISOString`` writes it.
-        A naive datetime is taken to be UTC.
+        ``when`` must be timezone-aware; a naive datetime raises ValueError
+        rather than being guessed at, since local time read as UTC can put
+        the expiry in the past.
         """
-        if when.tzinfo is None:
-            when = when.replace(tzinfo=timezone.utc)
+        if when.tzinfo is None or when.utcoffset() is None:
+            raise ValueError(
+                "expire() needs a timezone-aware datetime, for example "
+                "datetime.now(timezone.utc) + timedelta(minutes=5); a naive "
+                "datetime has no defined instant"
+            )
         when = when.astimezone(timezone.utc)
         self._expire = when.strftime("%Y-%m-%dT%H:%M:%S.") + f"{when.microsecond // 1000:03d}Z"
         return self
@@ -188,6 +194,11 @@ class TransactionBuilder:
             body["$expire"] = self._expire
         if self._leader:
             body["$leader"] = True
+        if self._leader and self._territoriality:
+            raise ValueError(
+                "$tx.$leader cannot be combined with $territoriality: the node "
+                "refuses the pair"
+            )
 
         message = canonical_bytes(body)
         sigs = {

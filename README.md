@@ -236,7 +236,7 @@ print(response.responses)     # returnToRemote values
 
 `.entry("update")` sets `$entry` for contracts with multiple entry points.
 
-`.expire(datetime)` sets `$tx.$expire`: nodes refuse the transaction after that time, and sending the same signed transaction again is refused with `Transaction Exists` rather than run twice. Set it on anything you might retry. `.leader()` sets `$tx.$leader` to ask for leader mode, and `.territoriality(node_id)` sets `$territoriality` on the envelope (not signed; a node refuses it together with `$leader`).
+`.expire(datetime)` sets `$tx.$expire` (the datetime must be timezone-aware): nodes refuse the transaction after that time, and sending the same signed transaction again is refused with `Transaction Exists` rather than run twice. Set it on anything you might retry. `.leader()` sets `$tx.$leader` to ask for leader mode, and `.territoriality(node_id)` sets `$territoriality` on the envelope (not signed; the node refuses it together with `$leader`, so `build()` does too).
 
 ```python
 from datetime import datetime, timedelta, timezone

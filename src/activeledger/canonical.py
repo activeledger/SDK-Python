@@ -1,8 +1,8 @@
 """Canonical JSON: reproducing JavaScript's ``JSON.stringify`` byte for byte.
 
 Activeledger signs the exact bytes of ``JSON.stringify($tx)`` encoded UTF-8 --
-no hash prefix, no length prefix, no domain separator and no canonical key
-ordering. A signature over bytes that differ by one escape is simply invalid,
+no hash prefix, no length prefix, no domain separator and no sorting of
+keys beyond what JavaScript itself does (array-index keys first). A signature over bytes that differ by one escape is simply invalid,
 and the ledger reports it as 1220 "Signature Incorrect", which says nothing
 about serialisation.
 
@@ -90,6 +90,37 @@ def js_number(value: float) -> str:
     return f"{head}e{'+' if e >= 0 else '-'}{abs(e)}"
 
 
+_MAX_ARRAY_INDEX = 4294967294  # 2**32 - 2
+
+
+def _is_array_index(key: str) -> bool:
+    """True for a key JavaScript treats as an array index.
+
+    That is canonical decimal digits (no sign, no leading zero, ASCII only)
+    with a value of at most 2**32 - 2.
+    """
+    return (0 < len(key) <= 10 and key.isascii() and key.isdigit()
+            and (key == "0" or key[0] != "0") and int(key) <= _MAX_ARRAY_INDEX)
+
+
+def _js_key_order(value: dict) -> list:
+    """The ``(key, item)`` pairs of a dict in ``JSON.stringify``'s order.
+
+    JavaScript does not write keys in insertion order: array-index keys come
+    first in ascending numeric order, then every other key in insertion
+    order (ECMA-262 OrdinaryOwnPropertyKeys). The ledger re-stringifies the
+    ``$tx`` it parsed, so ``{"b": 1, "2": 2}`` must be signed as
+    ``{"2":2,"b":1}`` or the signature is rejected as 1220.
+    """
+    indices = []
+    others = []
+    for key, item in value.items():
+        key = str(key)
+        (indices if _is_array_index(key) else others).append((key, item))
+    indices.sort(key=lambda pair: int(pair[0]))
+    return indices + others
+
+
 def _encode(value: Any) -> str:
     """Serialise one value the way ``JSON.stringify`` would.
 
@@ -128,10 +159,8 @@ def _encode(value: Any) -> str:
     if isinstance(value, str):
         return encode_basestring(value)
     if isinstance(value, dict):
-        # Key order is the caller's, deliberately. The ledger does not
-        # canonicalise it, so the signer must reproduce what was built.
-        items = (encode_basestring(str(key)) + ":" + _encode(item)
-                 for key, item in value.items())
+        items = (encode_basestring(key) + ":" + _encode(item)
+                 for key, item in _js_key_order(value))
         return "{" + ",".join(items) + "}"
     if isinstance(value, (list, tuple)):
         return "[" + ",".join(_encode(item) for item in value) + "]"
@@ -142,9 +171,11 @@ def _encode(value: Any) -> str:
 def canonical_json(value: Any) -> str:
     """Serialise exactly as ``JSON.stringify`` would.
 
-    Key order stays the caller's. The ledger does not canonicalise it, so the
-    signer must reproduce the order the caller built -- and ``dict`` has
-    preserved insertion order since Python 3.7.
+    Key order follows JavaScript: keys that are array indices (``"0"``,
+    ``"2"``, ``"10"``, up to ``"4294967294"``) come first in ascending numeric
+    order, then every other key in the order the caller inserted it -- and
+    ``dict`` has preserved insertion order since Python 3.7. This applies at
+    every level of nesting; arrays keep their order.
     """
     return _encode(value)
 

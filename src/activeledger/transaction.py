@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+from datetime import datetime, timezone
 from typing import Any, Dict, Mapping, Optional
 
 from .canonical import canonical_bytes, canonical_json
@@ -19,15 +20,24 @@ class Transaction:
     envelope, not a hash of it, not a length-prefixed form.
     """
 
-    def __init__(self, body: Dict[str, Any], sigs: Dict[str, str], self_sign: bool = False) -> None:
+    def __init__(
+        self,
+        body: Dict[str, Any],
+        sigs: Dict[str, str],
+        self_sign: bool = False,
+        territoriality: Optional[str] = None,
+    ) -> None:
         self.body = body
         self.sigs = sigs
         self.self_sign = self_sign
+        self.territoriality = territoriality
 
     def envelope(self) -> Dict[str, Any]:
         out: Dict[str, Any] = {"$tx": self.body}
         if self.self_sign:
             out["$selfsign"] = True
+        if self.territoriality is not None:
+            out["$territoriality"] = self.territoriality
         out["$sigs"] = self.sigs
         return out
 
@@ -70,9 +80,9 @@ def onboard_transaction(signer: Signer, label: str = "identity") -> Transaction:
 class TransactionBuilder:
     """Builds an ordinary transaction.
 
-    Insertion order is preserved throughout, because the ledger does not
-    canonicalise key order and the signature covers the order actually
-    written.
+    The signature covers ``JSON.stringify($tx)``, so keys are written in
+    JavaScript's order: array-index keys first, then insertion order. See
+    :func:`activeledger.canonical.canonical_json`.
     """
 
     def __init__(self) -> None:
@@ -83,6 +93,9 @@ class TransactionBuilder:
         self._outputs: Dict[str, Any] = {}
         self._readonly: Dict[str, str] = {}
         self._signers: Dict[str, Signer] = {}
+        self._expire: Optional[str] = None
+        self._leader = False
+        self._territoriality: Optional[str] = None
 
     def namespace(self, value: str) -> "TransactionBuilder":
         self._namespace = value
@@ -116,13 +129,47 @@ class TransactionBuilder:
     def readonly(self, label: str, stream_id: str) -> "TransactionBuilder":
         """Add a stream to ``$r``, the read-only set.
 
-        This is how state is read from Activeledger. There is no separate read
-        API: a node's storage service listens only on its own host, so reading
-        is a transaction like anything else. The contract receives the named
-        streams and hands values back with ``returnToRemote``, which arrive in
-        :attr:`LedgerResponse.responses`.
+        The contract receives the named streams and can hand values back with
+        ``returnToRemote``, which arrive in :attr:`LedgerResponse.responses`.
+        To read a stream without a transaction, a node also serves
+        ``POST /a/stream`` (documents by id) and ``GET /a/status``.
         """
         self._readonly[label] = stream_id
+        return self
+
+    def expire(self, when: datetime) -> "TransactionBuilder":
+        """Set ``$tx.$expire``: nodes refuse the transaction after ``when``.
+
+        Set it on anything you might retry. With ``$expire`` set, sending the
+        same signed transaction again is refused with ``Transaction Exists``
+        instead of running it twice. ``when`` is written as an ISO 8601 UTC
+        string with milliseconds, as JavaScript's ``toISOString`` writes it.
+        ``when`` must be timezone-aware; a naive datetime raises ValueError
+        rather than being guessed at, since local time read as UTC can put
+        the expiry in the past.
+        """
+        if when.tzinfo is None or when.utcoffset() is None:
+            raise ValueError(
+                "expire() needs a timezone-aware datetime, for example "
+                "datetime.now(timezone.utc) + timedelta(minutes=5); a naive "
+                "datetime has no defined instant"
+            )
+        when = when.astimezone(timezone.utc)
+        self._expire = when.strftime("%Y-%m-%dT%H:%M:%S.") + f"{when.microsecond // 1000:03d}Z"
+        return self
+
+    def leader(self, value: bool = True) -> "TransactionBuilder":
+        """Set ``$tx.$leader``: ask for leader mode. It is part of what is signed."""
+        self._leader = value
+        return self
+
+    def territoriality(self, node: Optional[str]) -> "TransactionBuilder":
+        """Set ``$territoriality``: the node that writes first.
+
+        It sits on the envelope, outside ``$tx``, so it is not signed. A node
+        refuses a transaction that has both this and ``$tx.$leader``.
+        """
+        self._territoriality = node
         return self
 
     def build(self) -> Transaction:
@@ -143,10 +190,19 @@ class TransactionBuilder:
             body["$o"] = self._outputs
         if self._readonly:
             body["$r"] = self._readonly
+        if self._expire is not None:
+            body["$expire"] = self._expire
+        if self._leader:
+            body["$leader"] = True
+        if self._leader and self._territoriality:
+            raise ValueError(
+                "$tx.$leader cannot be combined with $territoriality: the node "
+                "refuses the pair"
+            )
 
         message = canonical_bytes(body)
         sigs = {
             label: base64.b64encode(signer.sign(message)).decode("ascii")
             for label, signer in self._signers.items()
         }
-        return Transaction(body, sigs, self_sign=False)
+        return Transaction(body, sigs, self_sign=False, territoriality=self._territoriality)

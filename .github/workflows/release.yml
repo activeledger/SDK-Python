@@ -113,7 +113,7 @@ jobs:
           set -eu
           v="${{ needs.release.outputs.version }}"
           for i in $(seq 1 10); do
-            pip install "activeledger==$v" "ecdsa>=0.19" && break
+            pip install "activeledger==$v" "ecdsa>=0.19.2" && break
             echo "not on PyPI yet (attempt $i)"; sleep 20
           done
           python - <<'PY'

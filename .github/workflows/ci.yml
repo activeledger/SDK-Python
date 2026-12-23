@@ -10,7 +10,9 @@ jobs:
     # The core must work with NO compiled dependency. Run it separately from
     # the pq job, because everything passes in an environment where the extra
     # happens to be installed - which is how a zero-dependency promise rots.
-    runs-on: ubuntu-latest
+    # Pinned: setup-python has no 3.9 for ubuntu-latest (26.04), and 3.9 is
+    # still the floor in requires-python.
+    runs-on: ubuntu-24.04
     strategy:
       matrix:
         python: ["3.9", "3.10", "3.11", "3.12", "3.13"]

@@ -209,7 +209,7 @@ def main() -> int:
         if args.find_links:
             # Extras are best effort: a missing one is reported, not fatal,
             # unless --require-all.
-            for extra in ("ecdsa>=0.19", "liboqs-python>=0.16.0"):
+            for extra in ("ecdsa>=0.19.2", "liboqs-python>=0.16.0"):
                 subprocess.run([str(python), "-m", "pip", "install", *offline,
                                 "--find-links", str(args.find_links), extra])
 

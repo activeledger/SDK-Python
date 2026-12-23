@@ -147,3 +147,45 @@ def test_envelope_is_submittable_json():
 def test_signatures_are_base64():
     tx = onboard_transaction(StubSigner())
     base64.b64decode(tx.sigs["identity"], validate=True)
+
+
+def _builder(signer=None):
+    return (TransactionBuilder().namespace("ns").contract("c")
+            .input("a" * 64, signer or StubSigner(), {"x": 1}))
+
+
+def test_expire_is_written_like_javascript_to_iso_string_and_signed():
+    from datetime import datetime, timedelta, timezone
+
+    signer = StubSigner()
+    when = datetime(2027, 1, 2, 3, 4, 5, 678901, tzinfo=timezone(timedelta(hours=2)))
+    tx = _builder(signer).expire(when).build()
+    assert tx.body["$expire"] == "2027-01-02T01:04:05.678Z"
+    assert signer.signed == [canonical_bytes(tx.body)]
+    assert b'"$expire":"2027-01-02T01:04:05.678Z"' in signer.signed[0]
+
+
+def test_expire_treats_a_naive_datetime_as_utc():
+    from datetime import datetime
+
+    tx = _builder().expire(datetime(2027, 1, 2, 3, 4, 5)).build()
+    assert tx.body["$expire"] == "2027-01-02T03:04:05.000Z"
+
+
+def test_leader_is_signed_and_absent_unless_set():
+    assert "$leader" not in _builder().build().body
+    signer = StubSigner()
+    tx = _builder(signer).leader().build()
+    assert tx.body["$leader"] is True
+    assert b'"$leader":true' in signer.signed[0]
+    assert "$leader" not in _builder().leader(False).build().body
+
+
+def test_territoriality_is_on_the_envelope_and_not_signed():
+    signer = StubSigner()
+    tx = _builder(signer).territoriality("node-1").build()
+    envelope = tx.envelope()
+    assert envelope["$territoriality"] == "node-1"
+    assert "$territoriality" not in tx.body
+    assert b"territoriality" not in signer.signed[0]
+    assert "$territoriality" not in _builder().build().envelope()

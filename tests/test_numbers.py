@@ -47,9 +47,16 @@ def test_integers_javascript_would_change_are_refused(value):
             canonical_json(document)
 
 
+def test_an_integer_too_long_to_print_is_refused_with_the_same_message():
+    # Python itself limits how many digits it converts to text.
+    with pytest.raises(ValueError, match="cannot be represented as a JavaScript number"):
+        canonical_json({"n": 10**5000})
+
+
 @pytest.mark.parametrize(
     "value, expected",
     [
+        (2**53, "9007199254740992"),
         (2**53 - 1, "9007199254740991"),
         (-(2**53), "-9007199254740992"),
         (2**53 + 2, "9007199254740994"),

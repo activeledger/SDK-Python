@@ -227,6 +227,9 @@ def test_malformed_signature_returns_false(ec_vectors):
     assert not key.verify(message, bytes(10))
     # A raw r||s pair rather than DER.
     assert not key.verify(message, bytes(64))
+    # Not bytes at all.
+    assert not key.verify(message, None)
+    assert not key.verify(message, "text")
 
 
 def test_bitcoin_and_ethereum_parse_as_secp256k1():
@@ -286,10 +289,26 @@ def test_a_private_key_that_does_not_match_the_public_key_is_refused(ec_vectors)
             Secp256k1KeyPair.from_keys(v["publicKey"], other.private_key)
 
 
-@pytest.mark.parametrize("scalar", ["00" * 32, "ff" * 32])
+#: The group order of secp256k1, from SEC 2.
+ORDER = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141
+
+
+@pytest.mark.parametrize("scalar", ["00" * 32, f"{ORDER:064x}", "ff" * 32])
 def test_a_private_key_outside_the_group_order_is_refused(ec_vectors, scalar):
     with pytest.raises(ValueError, match=r"\[1, n-1\]"):
         Secp256k1KeyPair.from_keys(ec_vectors[0]["publicKey"], "0x" + scalar)
+
+
+@pytest.mark.parametrize("scalar, prefix", [(1, "02"), (ORDER - 1, "03")])
+def test_the_first_and_last_private_keys_are_accepted(scalar, prefix):
+    # 1 gives the generator and n-1 its negation: the same x, the other y.
+    public = "0x" + prefix + "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798"
+    private = f"0x{scalar:064x}"
+
+    key = Secp256k1KeyPair.from_keys(public, private)
+
+    assert key.private_key == private
+    assert key.verify(b"x", key.sign(b"x"))
 
 
 def test_a_matching_pair_is_accepted_in_either_public_key_form():

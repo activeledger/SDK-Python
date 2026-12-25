@@ -37,11 +37,27 @@ def test_negative_zero_loses_its_sign():
     assert canonical_json({"n": -0.0}) == '{"n":0}'
 
 
-def test_integers_beyond_2_53_take_double_precision():
-    # JavaScript has no integer type, so the ledger parses this into a double
-    # whatever we send. Signing the unrounded value gives a signature it
-    # cannot verify.
-    assert canonical_json({"n": 9007199254740993}) == '{"n":9007199254740992}'
+@pytest.mark.parametrize(
+    "value", [2**53 + 1, -(2**53) - 1, 2**63 - 1, 2**64 - 1, 10**23, 10**400]
+)
+def test_integers_a_double_cannot_hold_are_refused(value):
+    # JavaScript has no integer type, so the ledger would store another value.
+    for document in ({"n": value}, {"a": [{"n": value}]}):
+        with pytest.raises(ValueError, match="cannot be represented"):
+            canonical_json(document)
+
+
+@pytest.mark.parametrize(
+    "value, expected",
+    [
+        (2**53 - 1, "9007199254740991"),
+        (-(2**53), "-9007199254740992"),
+        (2**53 + 2, "9007199254740994"),
+        (2**60, "1152921504606847000"),
+    ],
+)
+def test_integers_a_double_holds_exactly_are_accepted(value, expected):
+    assert canonical_json({"n": value}) == '{"n":' + expected + "}"
 
 
 def test_exponent_has_no_leading_zeros():

@@ -10,7 +10,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import pytest
 
-pytest.importorskip("ecdsa", reason="needs the [ec] extra")
+pytest.importorskip("cryptography", reason="needs the [ec] extra")
 
 import activeledger  # noqa: E402
 from activeledger import Activeledger, Secp256k1KeyPair  # noqa: E402
@@ -443,3 +443,39 @@ def test_onboard_raises_when_the_ledger_did_not_commit(server, status, body):
 
     with pytest.raises(RuntimeError):
         Connection(server).onboard(Secp256k1KeyPair.generate())
+
+
+# -- reply limits and redirects ----------------------------------------------------------
+
+@pytest.mark.parametrize("raw", ["[" * 200_000, '{"n":' + "9" * 5000 + "}"])
+def test_a_body_the_parser_gives_up_on_is_not_committed(raw):
+    # Python versions differ in what they refuse here; none may raise.
+    assert LedgerResponse(raw).committed is False
+
+
+@pytest.mark.parametrize("status", [200, 500])
+def test_a_reply_over_the_limit_raises(server, monkeypatch, status):
+    import urllib.error
+
+    monkeypatch.setattr("activeledger.connection.MAX_REPLY_BYTES", 10)
+    _Handler.status = status
+    _Handler.body = "x" * 10
+    assert Connection(server).submit_raw("{}").raw == "x" * 10
+
+    _Handler.body = "x" * 11
+    for call in (lambda: Connection(server).submit_raw("{}"), lambda: Connection(server)._get("/")):
+        with pytest.raises(urllib.error.URLError, match="larger than 10 bytes"):
+            call()
+
+
+@pytest.mark.parametrize("status", [301, 302, 303, 307, 308])
+def test_a_submission_does_not_follow_a_redirect(server, status):
+    url = _one_shot_server(
+        b"HTTP/1.1 %d Moved\r\nLocation: %s/\r\nContent-Length: 0\r\n"
+        b"Connection: close\r\n\r\n" % (status, server.encode())
+    )
+    response = Connection(url, timeout=2).submit_raw("{}")
+
+    assert response.status == status
+    assert response.errors[0] == f"HTTP {status}"
+    assert _Handler.requests == []

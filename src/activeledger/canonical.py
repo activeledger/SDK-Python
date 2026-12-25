@@ -159,16 +159,23 @@ def _encode(value: Any) -> str:
     if isinstance(value, bool):
         return "true" if value else "false"
     if isinstance(value, (int, float)):
-        number = float(value)
+        try:
+            number = float(value)
+        except OverflowError:
+            number = float("inf")
         if number != number or number in (float("inf"), float("-inf")):
             raise ValueError(
-                f"{value!r} cannot be represented as a JavaScript number, so it "
+                "the value cannot be represented as a JavaScript number, so it "
                 "cannot be signed in a way the ledger will verify"
             )
-        # Integers go through float because JavaScript has no integer type. An
-        # int beyond 2**53 loses precision here exactly as it would in a
-        # browser - the ledger parses the JSON into a double either way, so
-        # signing the unrounded value gives a signature it cannot verify.
+        # Integers go through float because JavaScript has no integer type. The
+        # ledger parses the JSON into a double, so an int a double cannot hold
+        # exactly would be stored as a different value.
+        if isinstance(value, int) and int(number) != value:
+            raise ValueError(
+                f"{value} cannot be represented exactly as a JavaScript number - "
+                "the ledger would store a different value. Send it as a string."
+            )
         return js_number(number)
     if isinstance(value, str):
         return encode_basestring(value)

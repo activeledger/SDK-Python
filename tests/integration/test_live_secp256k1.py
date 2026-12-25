@@ -23,7 +23,7 @@ import urllib.request
 
 import pytest
 
-pytest.importorskip("ecdsa", reason="needs the [ec] extra")
+pytest.importorskip("cryptography", reason="needs the [ec] extra")
 
 from activeledger import Activeledger  # noqa: E402
 from activeledger.ec import Secp256k1KeyPair  # noqa: E402

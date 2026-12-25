@@ -88,9 +88,11 @@ def test_a_phrase_with_a_bad_checksum_is_rejected():
         recovery.to_seed("abandon " * 11 + "abandon")
 
 
-def test_a_word_outside_the_wordlist_is_named():
-    with pytest.raises(ValueError, match="zzzz"):
+def test_a_word_outside_the_wordlist_is_reported_by_position():
+    with pytest.raises(ValueError, match="word 12 is not in") as error:
         recovery.to_seed("abandon " * 11 + "zzzz")
+
+    assert "zzzz" not in str(error.value)
 
 
 def test_a_wrong_word_count_is_rejected():
@@ -114,7 +116,7 @@ def test_the_wordlist_ships_with_the_package():
 
 # -- secp256k1 ---------------------------------------------------------------
 
-pytest.importorskip("ecdsa", reason="needs the [ec] extra")
+pytest.importorskip("cryptography", reason="needs the [ec] extra")
 
 from activeledger import Secp256k1KeyPair  # noqa: E402
 

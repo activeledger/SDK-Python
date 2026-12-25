@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import http.client
 import json
 import urllib.error
 import urllib.request
@@ -13,6 +14,27 @@ from .transaction import Transaction, onboard_transaction
 __all__ = ["Connection", "LedgerResponse", "Identity"]
 
 
+#: The largest reply body read, in bytes. A longer one raises ``URLError``.
+MAX_REPLY_BYTES = 32 * 1024 * 1024
+
+
+def _read_body(response: Any) -> bytes:
+    data = response.read(MAX_REPLY_BYTES + 1)
+    if len(data) > MAX_REPLY_BYTES:
+        raise urllib.error.URLError(f"the reply is larger than {MAX_REPLY_BYTES} bytes")
+    # A sized read() does not report a body cut short, as read() does.
+    if response.length:
+        raise http.client.IncompleteRead(data, response.length)
+    return data
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """Leaves a 3xx reply as it is, so it is reported as ``HTTP 3xx``."""
+
+    def redirect_request(self, *args: Any, **kwargs: Any) -> None:
+        return None
+
+
 class LedgerResponse:
     """The ledger's reply to a submitted transaction."""
 
@@ -21,7 +43,7 @@ class LedgerResponse:
         self.status = status
         try:
             doc = json.loads(raw) if raw else None
-        except json.JSONDecodeError:
+        except (ValueError, RecursionError):
             doc = None
         self._doc: Dict[str, Any] = doc if isinstance(doc, dict) else {}
         self._valid = isinstance(doc, dict)
@@ -143,8 +165,9 @@ class Connection:
             method="POST",
         )
         try:
-            with urllib.request.urlopen(request, timeout=self.timeout) as response:
-                data = response.read()
+            opener = urllib.request.build_opener(_NoRedirect)
+            with opener.open(request, timeout=self.timeout) as response:
+                data = _read_body(response)
                 try:
                     return response.status, data.decode("utf-8")
                 except UnicodeDecodeError:
@@ -156,16 +179,16 @@ class Connection:
             # HTTPError is a transport or routing problem. The body is kept,
             # but the status travels with it so the response cannot look
             # committed.
-            return exc.code, exc.read().decode("utf-8", errors="replace")
+            return exc.code, _read_body(exc).decode("utf-8", errors="replace")
 
     def _get(self, path: str) -> Tuple[int, str]:
         request = urllib.request.Request(self.base_url + path, method="GET")
         try:
             with urllib.request.urlopen(request, timeout=self.timeout) as response:
                 try:
-                    return response.status, response.read().decode("utf-8")
+                    return response.status, _read_body(response).decode("utf-8")
                 except UnicodeDecodeError:
                     # As in _post: an empty body cannot look committed.
                     return response.status, ""
         except urllib.error.HTTPError as exc:
-            return exc.code, exc.read().decode("utf-8", errors="replace")
+            return exc.code, _read_body(exc).decode("utf-8", errors="replace")

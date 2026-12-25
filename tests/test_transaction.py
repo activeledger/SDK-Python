@@ -197,3 +197,36 @@ def test_territoriality_is_on_the_envelope_and_not_signed():
     assert "$territoriality" not in tx.body
     assert b"territoriality" not in signer.signed[0]
     assert "$territoriality" not in _builder().build().envelope()
+
+
+@pytest.mark.parametrize("contract", ["", 7, {"id": "x"}, ["x"]])
+def test_build_refuses_a_contract_that_is_not_a_non_empty_string(contract):
+    signer = StubSigner()
+    builder = TransactionBuilder().namespace("n").contract(contract).input("s", signer)
+    with pytest.raises(ValueError, match="contract must be a non-empty string"):
+        builder.build()
+    assert signer.signed == []
+
+
+@pytest.mark.parametrize("stream", [None, 7, ["x"], {"id": "x"}])
+def test_build_refuses_a_stream_that_is_not_a_string(stream):
+    signer = StubSigner()
+
+    def builder():
+        return TransactionBuilder().namespace("n").contract("c")
+
+    with pytest.raises(ValueError, match=r"\$stream in \$i\['a'\] must be a string"):
+        builder().input("a", signer, {"$stream": stream}).build()
+    with pytest.raises(ValueError, match=r"\$stream in \$o\['b'\] must be a string"):
+        builder().input("a", signer).output("b", {"$stream": stream}).build()
+    assert signer.signed == []
+
+
+def test_build_accepts_string_streams():
+    tx = (
+        TransactionBuilder().namespace("n").contract("c")
+        .input("a", StubSigner(), {"$stream": "id1"})
+        .output("b", {"$stream": "id2"})
+        .build()
+    )
+    assert tx.body["$i"]["a"]["$stream"] == "id1" and tx.body["$o"]["b"]["$stream"] == "id2"

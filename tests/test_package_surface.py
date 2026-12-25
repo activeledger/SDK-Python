@@ -45,7 +45,7 @@ def test_lazy_attributes_do_not_import_the_extras_until_asked():
         """
         import sys
         import activeledger
-        assert "oqs" not in sys.modules and "ecdsa" not in sys.modules
+        assert "oqs" not in sys.modules and "cryptography" not in sys.modules
         assert "activeledger.pq" not in sys.modules and "activeledger.ec" not in sys.modules
         activeledger.PostQuantumUnavailable
         assert "activeledger.pq" in sys.modules and "activeledger.ec" not in sys.modules
@@ -57,21 +57,21 @@ def test_lazy_attributes_do_not_import_the_extras_until_asked():
     assert "OK" in result.stdout
 
 
-# -- ec.py without python-ecdsa --------------------------------------------------------
+# -- ec.py without cryptography --------------------------------------------------------
 
-def _run_without_ecdsa(body: str) -> subprocess.CompletedProcess:
+def _run_without_cryptography(body: str) -> subprocess.CompletedProcess:
     blocker = textwrap.dedent(
         """
         import sys
 
         class _Blocker:
             def find_spec(self, name, path=None, target=None):
-                if name == "ecdsa" or name.startswith("ecdsa."):
-                    raise ImportError("ecdsa is not installed (blocked for this test)")
+                if name == "cryptography" or name.startswith("cryptography."):
+                    raise ImportError("cryptography is not installed (blocked for this test)")
                 return None
 
         sys.meta_path.insert(0, _Blocker())
-        for _name in [m for m in sys.modules if m == "ecdsa" or m.startswith("ecdsa.")]:
+        for _name in [m for m in sys.modules if m == "cryptography" or m.startswith("cryptography.")]:
             del sys.modules[_name]
         """
     )
@@ -90,8 +90,8 @@ def _run_without_ecdsa(body: str) -> subprocess.CompletedProcess:
         "is_high_s(b'\\x30\\x06\\x02\\x01\\x01\\x02\\x01\\x01')",
     ],
 )
-def test_every_ec_entry_point_names_the_extra_when_ecdsa_is_absent(call):
-    result = _run_without_ecdsa(
+def test_every_ec_entry_point_names_the_extra_when_cryptography_is_absent(call):
+    result = _run_without_cryptography(
         f"""
         from activeledger.ec import Secp256k1KeyPair, is_high_s
         try:
@@ -107,8 +107,8 @@ def test_every_ec_entry_point_names_the_extra_when_ecdsa_is_absent(call):
     assert "OK" in result.stdout
 
 
-def test_the_ec_module_itself_imports_without_ecdsa():
-    result = _run_without_ecdsa(
+def test_the_ec_module_itself_imports_without_cryptography():
+    result = _run_without_cryptography(
         """
         import activeledger.ec as ec
         assert ec._AVAILABLE is False

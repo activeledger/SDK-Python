@@ -40,7 +40,7 @@ def test_negative_zero_loses_its_sign():
 @pytest.mark.parametrize(
     "value", [2**53 + 1, -(2**53) - 1, 2**63 - 1, 2**64 - 1, 10**23, 10**400]
 )
-def test_integers_a_double_cannot_hold_are_refused(value):
+def test_integers_javascript_would_change_are_refused(value):
     # JavaScript has no integer type, so the ledger would store another value.
     for document in ({"n": value}, {"a": [{"n": value}]}):
         with pytest.raises(ValueError, match="cannot be represented"):
@@ -54,9 +54,13 @@ def test_integers_a_double_cannot_hold_are_refused(value):
         (-(2**53), "-9007199254740992"),
         (2**53 + 2, "9007199254740994"),
         (2**60, "1152921504606847000"),
+        # Not exact as a double, but JavaScript prints the same digits.
+        (1152921504606847000, "1152921504606847000"),
+        (1234567890123456800, "1234567890123456800"),
+        (-1234567890123456800, "-1234567890123456800"),
     ],
 )
-def test_integers_a_double_holds_exactly_are_accepted(value, expected):
+def test_integers_javascript_keeps_are_accepted(value, expected):
     assert canonical_json({"n": value}) == '{"n":' + expected + "}"
 
 

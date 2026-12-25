@@ -208,7 +208,7 @@ def test_build_refuses_a_contract_that_is_not_a_non_empty_string(contract):
     assert signer.signed == []
 
 
-@pytest.mark.parametrize("stream", [None, 7, ["x"], {"id": "x"}])
+@pytest.mark.parametrize("stream", [7, ["x"], {"id": "x"}])
 def test_build_refuses_a_stream_that_is_not_a_string(stream):
     signer = StubSigner()
 
@@ -222,11 +222,13 @@ def test_build_refuses_a_stream_that_is_not_a_string(stream):
     assert signer.signed == []
 
 
-def test_build_accepts_string_streams():
+def test_build_accepts_string_and_null_streams():
     tx = (
         TransactionBuilder().namespace("n").contract("c")
         .input("a", StubSigner(), {"$stream": "id1"})
         .output("b", {"$stream": "id2"})
+        .output("c", {"$stream": None})
         .build()
     )
+    assert tx.body["$o"]["c"] == {"$stream": None}
     assert tx.body["$i"]["a"]["$stream"] == "id1" and tx.body["$o"]["b"]["$stream"] == "id2"

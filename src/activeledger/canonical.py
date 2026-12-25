@@ -27,6 +27,7 @@ reference implementation's bytes exactly.
 from __future__ import annotations
 
 import json
+from decimal import Decimal
 from json.encoder import encode_basestring
 from typing import Any
 
@@ -61,19 +62,13 @@ def js_number(value: float) -> str:
     if value < 0:
         return "-" + js_number(-value)
 
-    # The SHORTEST decimal that round-trips, found by increasing precision
-    # rather than trusting the platform. Python's repr happens to be shortest,
-    # but this is the same routine every Activeledger SDK runs, and on the JVM
-    # Double.toString is NOT shortest before JDK 19 - 1.0E23 comes back as
-    # 9.999999999999999E22.
-    for precision in range(18):
-        text = "%.*e" % (precision, value)
-        if float(text) == value:
-            break
-
-    mantissa, exponent = text.split("e")
-    n = int(exponent) + 1  # value == 0.<digits> * 10**n
-    digits = mantissa.replace(".", "").rstrip("0") or "0"
+    # repr() is the shortest decimal that round-trips, and the closest one to
+    # the value when several are that short, which is what JavaScript prints.
+    # Searching with "%.*e" is not enough: at a power of two the shortest form
+    # is not always the value rounded to that many digits.
+    _, digit_tuple, exponent = Decimal(float.__repr__(float(value))).as_tuple()
+    n = len(digit_tuple) + exponent  # value == 0.<digits> * 10**n
+    digits = "".join(map(str, digit_tuple)).rstrip("0")
     k = len(digits)
 
     # ECMA-262: plain decimal while -6 < n <= 21, exponent form outside it.

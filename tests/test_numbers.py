@@ -86,3 +86,24 @@ def test_non_finite_is_refused():
 def test_booleans_are_not_numbers():
     # bool subclasses int in Python; the obvious ordering emits 1 and 0.
     assert canonical_json({"t": True, "f": False}) == '{"t":true,"f":false}'
+
+
+@pytest.mark.parametrize(
+    "value, expected",
+    # Expected text is JSON.stringify's, from node.
+    [
+        (2.0**-24, "5.960464477539063e-8"),
+        (2.0**-25, "2.9802322387695312e-8"),
+        (2.0**-1017, "7.120236347223045e-307"),
+        (2.0**-1007, "7.291122019556398e-304"),
+        (2.0**-1074, "5e-324"),
+        (2.0**-1022, "2.2250738585072014e-308"),
+        (2.0**1023, "8.98846567431158e+307"),
+        (2.0**-44, "5.684341886080802e-14"),
+        (562949953421312.25, "562949953421312.2"),
+        (1125899906842624.25, "1125899906842624.2"),
+    ],
+)
+def test_powers_of_two_and_ties_match_javascript(value, expected):
+    assert js_number(value) == expected
+    assert js_number(-value) == "-" + expected

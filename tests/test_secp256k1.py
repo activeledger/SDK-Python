@@ -9,10 +9,10 @@ import base64
 
 import pytest
 
-pytest.importorskip("ecdsa", reason="needs the [ec] extra")
+pytest.importorskip("cryptography", reason="needs the [ec] extra")
 
 from activeledger import Secp256k1KeyPair  # noqa: E402
-from activeledger.ec import is_high_s, is_high_s_base64  # noqa: E402
+from activeledger.ec import _encode_point, is_high_s, is_high_s_base64  # noqa: E402
 from activeledger.keys import KeyType  # noqa: E402
 
 
@@ -40,8 +40,7 @@ def test_high_s_signatures_from_elsewhere_still_verify(ec_vectors):
 
     The ledger verifies through OpenSSL, which neither normalises nor requires
     low-S, so it produces high-S freely. libsecp256k1 and Rust's k256 both
-    reject high-S by default; python-ecdsa does not, which is why it is used
-    here. A verifier enforcing low-S would reject roughly half of everything
+    reject high-S by default; OpenSSL, used here through cryptography, does not. A verifier enforcing low-S would reject roughly half of everything
     the ledger makes, and the half that succeeded would look like an
     intermittent fault.
 
@@ -228,6 +227,9 @@ def test_malformed_signature_returns_false(ec_vectors):
     assert not key.verify(message, bytes(10))
     # A raw r||s pair rather than DER.
     assert not key.verify(message, bytes(64))
+    # Not bytes at all.
+    assert not key.verify(message, None)
+    assert not key.verify(message, "text")
 
 
 def test_bitcoin_and_ethereum_parse_as_secp256k1():
@@ -287,10 +289,32 @@ def test_a_private_key_that_does_not_match_the_public_key_is_refused(ec_vectors)
             Secp256k1KeyPair.from_keys(v["publicKey"], other.private_key)
 
 
+#: The group order of secp256k1, from SEC 2.
+ORDER = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141
+
+
+@pytest.mark.parametrize("scalar", ["00" * 32, f"{ORDER:064x}", "ff" * 32])
+def test_a_private_key_outside_the_group_order_is_refused(ec_vectors, scalar):
+    with pytest.raises(ValueError, match=r"\[1, n-1\]"):
+        Secp256k1KeyPair.from_keys(ec_vectors[0]["publicKey"], "0x" + scalar)
+
+
+@pytest.mark.parametrize("scalar, prefix", [(1, "02"), (ORDER - 1, "03")])
+def test_the_first_and_last_private_keys_are_accepted(scalar, prefix):
+    # 1 gives the generator and n-1 its negation: the same x, the other y.
+    public = "0x" + prefix + "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798"
+    private = f"0x{scalar:064x}"
+
+    key = Secp256k1KeyPair.from_keys(public, private)
+
+    assert key.private_key == private
+    assert key.verify(b"x", key.sign(b"x"))
+
+
 def test_a_matching_pair_is_accepted_in_either_public_key_form():
     key = Secp256k1KeyPair.generate()
-    uncompressed = "0x" + key._verifying.to_string("uncompressed").hex()
-    compressed = "0x" + key._verifying.to_string("compressed").hex()
+    uncompressed = "0x" + _encode_point(key._verifying, False).hex()
+    compressed = "0x" + _encode_point(key._verifying, True).hex()
 
     for public in (compressed, uncompressed):
         assert Secp256k1KeyPair.from_keys(public, key.private_key).can_sign

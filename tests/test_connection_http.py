@@ -10,7 +10,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import pytest
 
-pytest.importorskip("ecdsa", reason="needs the [ec] extra")
+pytest.importorskip("cryptography", reason="needs the [ec] extra")
 
 import activeledger  # noqa: E402
 from activeledger import Activeledger, Secp256k1KeyPair  # noqa: E402
@@ -27,6 +27,7 @@ pytestmark = pytest.mark.filterwarnings(
 class _Handler(BaseHTTPRequestHandler):
     status = 200
     body = "{}"
+    missing = 0
     requests = []
 
     def log_message(self, *args):
@@ -35,7 +36,7 @@ class _Handler(BaseHTTPRequestHandler):
     def _reply(self):
         payload = _Handler.body.encode()
         self.send_response(_Handler.status)
-        self.send_header("Content-Length", str(len(payload)))
+        self.send_header("Content-Length", str(len(payload) + _Handler.missing))
         self.end_headers()
         self.wfile.write(payload)
 
@@ -56,6 +57,7 @@ class _Handler(BaseHTTPRequestHandler):
 def server():
     _Handler.status = 200
     _Handler.body = "{}"
+    _Handler.missing = 0
     _Handler.requests = []
     httpd = HTTPServer(("127.0.0.1", 0), _Handler)
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
@@ -232,8 +234,11 @@ def test_a_get_2xx_body_that_is_not_utf8_returns_an_empty_body_rather_than_an_ex
 
 
 def test_a_node_that_never_answers_times_out_rather_than_hanging():
+    import socket
+
     url = _one_shot_server(b"", hold=2.0)
-    with pytest.raises(OSError):
+    # Not just OSError, which the server closing the connection also raises.
+    with pytest.raises(socket.timeout):
         Connection(url, timeout=0.2).submit_raw("{}")
 
 
@@ -443,3 +448,76 @@ def test_onboard_raises_when_the_ledger_did_not_commit(server, status, body):
 
     with pytest.raises(RuntimeError):
         Connection(server).onboard(Secp256k1KeyPair.generate())
+
+
+# -- reply limits and redirects ----------------------------------------------------------
+
+@pytest.mark.parametrize("raw", ["[" * 200_000, '{"n":' + "9" * 5000 + "}"])
+def test_a_body_the_parser_gives_up_on_is_not_committed(raw):
+    # Python versions differ in what they refuse here; none may raise.
+    assert LedgerResponse(raw).committed is False
+
+
+@pytest.mark.parametrize("status", [200, 500])
+@pytest.mark.parametrize("body", ['{"$summary":{"errors":[]}}', ""])
+def test_a_reply_shorter_than_its_content_length_raises(server, status, body):
+    import http.client
+
+    _Handler.status = status
+    _Handler.body = body
+    _Handler.missing = 1
+    for call in (lambda: Connection(server).submit_raw("{}"), lambda: Connection(server)._get("/")):
+        with pytest.raises(http.client.IncompleteRead):
+            call()
+
+
+@pytest.mark.parametrize("status", [200, 500])
+def test_a_reply_over_the_limit_raises(server, monkeypatch, status):
+    import urllib.error
+
+    monkeypatch.setattr("activeledger.connection.MAX_REPLY_BYTES", 10)
+    _Handler.status = status
+    _Handler.body = "x" * 10
+    assert Connection(server).submit_raw("{}").raw == "x" * 10
+
+    _Handler.body = "x" * 11
+    for call in (lambda: Connection(server).submit_raw("{}"), lambda: Connection(server)._get("/")):
+        with pytest.raises(urllib.error.URLError, match="larger than 10 bytes"):
+            call()
+
+
+def test_a_reply_may_be_32_mb_and_no_larger(server):
+    import urllib.error
+
+    limit = 32 * 1024 * 1024
+    reply = '{"$summary":{"errors":[]}}'
+
+    _Handler.body = reply.ljust(limit)
+    assert Connection(server).submit_raw("{}").committed is True
+
+    _Handler.body = reply.ljust(limit + 1)
+    with pytest.raises(urllib.error.URLError, match="larger than"):
+        Connection(server).submit_raw("{}")
+
+
+def test_a_submission_goes_through_the_proxy_named_in_the_environment(server, monkeypatch):
+    for name in ("no_proxy", "NO_PROXY", "HTTP_PROXY"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("http_proxy", server)
+    _Handler.body = '{"$summary":{"errors":[]}}'
+
+    assert Connection("http://node.invalid", timeout=2).submit_raw("{}").committed is True
+    assert _Handler.requests[0][:2] == ("POST", "http://node.invalid/")
+
+
+@pytest.mark.parametrize("status", [301, 302, 303, 307, 308])
+def test_a_submission_does_not_follow_a_redirect(server, status):
+    url = _one_shot_server(
+        b"HTTP/1.1 %d Moved\r\nLocation: %s/\r\nContent-Length: 0\r\n"
+        b"Connection: close\r\n\r\n" % (status, server.encode())
+    )
+    response = Connection(url, timeout=2).submit_raw("{}")
+
+    assert response.status == status
+    assert response.errors[0] == f"HTTP {status}"
+    assert _Handler.requests == []

@@ -27,6 +27,7 @@ reference implementation's bytes exactly.
 from __future__ import annotations
 
 import json
+from decimal import Decimal
 from json.encoder import encode_basestring
 from typing import Any
 
@@ -61,19 +62,13 @@ def js_number(value: float) -> str:
     if value < 0:
         return "-" + js_number(-value)
 
-    # The SHORTEST decimal that round-trips, found by increasing precision
-    # rather than trusting the platform. Python's repr happens to be shortest,
-    # but this is the same routine every Activeledger SDK runs, and on the JVM
-    # Double.toString is NOT shortest before JDK 19 - 1.0E23 comes back as
-    # 9.999999999999999E22.
-    for precision in range(18):
-        text = "%.*e" % (precision, value)
-        if float(text) == value:
-            break
-
-    mantissa, exponent = text.split("e")
-    n = int(exponent) + 1  # value == 0.<digits> * 10**n
-    digits = mantissa.replace(".", "").rstrip("0") or "0"
+    # repr() is the shortest decimal that round-trips, and the closest one to
+    # the value when several are that short, which is what JavaScript prints.
+    # Searching with "%.*e" is not enough: at a power of two the shortest form
+    # is not always the value rounded to that many digits.
+    _, digit_tuple, exponent = Decimal(float.__repr__(float(value))).as_tuple()
+    n = len(digit_tuple) + exponent  # value == 0.<digits> * 10**n
+    digits = "".join(map(str, digit_tuple)).rstrip("0")
     k = len(digits)
 
     # ECMA-262: plain decimal while -6 < n <= 21, exponent form outside it.
@@ -159,17 +154,25 @@ def _encode(value: Any) -> str:
     if isinstance(value, bool):
         return "true" if value else "false"
     if isinstance(value, (int, float)):
-        number = float(value)
+        try:
+            number = float(value)
+        except OverflowError:
+            number = float("inf")
         if number != number or number in (float("inf"), float("-inf")):
             raise ValueError(
-                f"{value!r} cannot be represented as a JavaScript number, so it "
+                "the value cannot be represented as a JavaScript number, so it "
                 "cannot be signed in a way the ledger will verify"
             )
-        # Integers go through float because JavaScript has no integer type. An
-        # int beyond 2**53 loses precision here exactly as it would in a
-        # browser - the ledger parses the JSON into a double either way, so
-        # signing the unrounded value gives a signature it cannot verify.
-        return js_number(number)
+        # Integers go through float because JavaScript has no integer type. The
+        # ledger parses the JSON into a double, so an int must be one a double
+        # holds exactly, or one JavaScript prints with the same digits.
+        text = js_number(number)
+        if isinstance(value, int) and int(number) != value and text != str(value):
+            raise ValueError(
+                f"{value} cannot be represented exactly as a JavaScript number - "
+                "the ledger would store a different value. Send it as a string."
+            )
+        return text
     if isinstance(value, str):
         return encode_basestring(value)
     if isinstance(value, dict):

@@ -14,7 +14,7 @@ tree cannot shadow the installed package) which:
   answers once with a committed reply and once with a rejected HTTP 200.
 
 Installing needs no network: the wheel has no dependencies. The optional
-extras (``ecdsa``, ``liboqs-python``) are installed only if ``--find-links``
+extras (``cryptography``, ``liboqs-python``) are installed only if ``--find-links``
 points at a directory holding their wheels, and key types whose extra is
 missing are reported as not exercised. ``--require-all`` makes that a failure.
 liboqs-python also needs liboqs itself, e.g. ``OQS_INSTALL_PATH`` and
@@ -182,7 +182,7 @@ def build_wheel(source: Path, out: Path) -> Path:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--find-links", type=Path,
-                        help="directory of wheels for the ecdsa / liboqs-python extras (offline)")
+                        help="directory of wheels for the cryptography / liboqs-python extras (offline)")
     parser.add_argument("--require-all", action="store_true",
                         help="fail unless secp256k1, ml-dsa-65 and falcon-512 were all exercised")
     args = parser.parse_args()
@@ -209,7 +209,7 @@ def main() -> int:
         if args.find_links:
             # Extras are best effort: a missing one is reported, not fatal,
             # unless --require-all.
-            for extra in ("ecdsa>=0.19.2", "liboqs-python>=0.16.0"):
+            for extra in ("cryptography>=49.0.0", "liboqs-python>=0.16.0"):
                 subprocess.run([str(python), "-m", "pip", "install", *offline,
                                 "--find-links", str(args.find_links), extra])
 

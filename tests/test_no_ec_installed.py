@@ -5,7 +5,7 @@ and verifying a signature must all work with no secp256k1 library present --
 only actually using a secp256k1 key may fail, and it must say which extra to
 install rather than raising a bare ImportError from somewhere in the stack.
 
-Run in a subprocess with the import blocked, because ecdsa is installed in
+Run in a subprocess with the import blocked, because cryptography is installed in
 the environment that runs this file.
 """
 
@@ -14,7 +14,7 @@ import sys
 import textwrap
 
 
-def run_without_ecdsa(code: str) -> subprocess.CompletedProcess:
+def run_without_cryptography(code: str) -> subprocess.CompletedProcess:
     # find_spec is the one modern Python actually consults; find_module is
     # kept only so this still blocks on older interpreters.
     blocker = textwrap.dedent(
@@ -23,18 +23,18 @@ def run_without_ecdsa(code: str) -> subprocess.CompletedProcess:
 
         class _Blocker:
             def find_module(self, name, path=None):
-                if name == "ecdsa" or name.startswith("ecdsa."):
+                if name == "cryptography" or name.startswith("cryptography."):
                     return self
                 return None
             def load_module(self, name):
-                raise ImportError("ecdsa is not installed (blocked for this test)")
+                raise ImportError("cryptography is not installed (blocked for this test)")
             def find_spec(self, name, path=None, target=None):
-                if name == "ecdsa" or name.startswith("ecdsa."):
-                    raise ImportError("ecdsa is not installed (blocked for this test)")
+                if name == "cryptography" or name.startswith("cryptography."):
+                    raise ImportError("cryptography is not installed (blocked for this test)")
                 return None
 
         sys.meta_path.insert(0, _Blocker())
-        for _name in [m for m in sys.modules if m == "ecdsa" or m.startswith("ecdsa.")]:
+        for _name in [m for m in sys.modules if m == "cryptography" or m.startswith("cryptography.")]:
             del sys.modules[_name]
         """
     )
@@ -45,8 +45,8 @@ def run_without_ecdsa(code: str) -> subprocess.CompletedProcess:
     )
 
 
-def test_the_package_imports_without_ecdsa():
-    result = run_without_ecdsa(
+def test_the_package_imports_without_cryptography():
+    result = run_without_cryptography(
         """
         import activeledger
         from activeledger import Transaction
@@ -57,8 +57,8 @@ def test_the_package_imports_without_ecdsa():
     assert "ok" in result.stdout
 
 
-def test_building_a_transaction_works_without_ecdsa():
-    result = run_without_ecdsa(
+def test_building_a_transaction_works_without_cryptography():
+    result = run_without_cryptography(
         """
         from activeledger.canonical import canonical_bytes
         print(canonical_bytes({"a": 1}).decode())
@@ -69,7 +69,7 @@ def test_building_a_transaction_works_without_ecdsa():
 
 
 def test_using_a_secp256k1_key_names_the_extra():
-    result = run_without_ecdsa(
+    result = run_without_cryptography(
         """
         from activeledger import Secp256k1KeyPair
         try:
@@ -83,7 +83,7 @@ def test_using_a_secp256k1_key_names_the_extra():
 
 
 def test_is_high_s_base64_names_the_extra():
-    result = run_without_ecdsa(
+    result = run_without_cryptography(
         """
         from activeledger.ec import is_high_s_base64
         try:

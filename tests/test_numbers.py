@@ -37,11 +37,38 @@ def test_negative_zero_loses_its_sign():
     assert canonical_json({"n": -0.0}) == '{"n":0}'
 
 
-def test_integers_beyond_2_53_take_double_precision():
-    # JavaScript has no integer type, so the ledger parses this into a double
-    # whatever we send. Signing the unrounded value gives a signature it
-    # cannot verify.
-    assert canonical_json({"n": 9007199254740993}) == '{"n":9007199254740992}'
+@pytest.mark.parametrize(
+    "value", [2**53 + 1, -(2**53) - 1, 2**63 - 1, 2**64 - 1, 10**23, 10**400]
+)
+def test_integers_javascript_would_change_are_refused(value):
+    # JavaScript has no integer type, so the ledger would store another value.
+    for document in ({"n": value}, {"a": [{"n": value}]}):
+        with pytest.raises(ValueError, match="cannot be represented"):
+            canonical_json(document)
+
+
+def test_an_integer_too_long_to_print_is_refused_with_the_same_message():
+    # Python itself limits how many digits it converts to text.
+    with pytest.raises(ValueError, match="cannot be represented as a JavaScript number"):
+        canonical_json({"n": 10**5000})
+
+
+@pytest.mark.parametrize(
+    "value, expected",
+    [
+        (2**53, "9007199254740992"),
+        (2**53 - 1, "9007199254740991"),
+        (-(2**53), "-9007199254740992"),
+        (2**53 + 2, "9007199254740994"),
+        (2**60, "1152921504606847000"),
+        # Not exact as a double, but JavaScript prints the same digits.
+        (1152921504606847000, "1152921504606847000"),
+        (1234567890123456800, "1234567890123456800"),
+        (-1234567890123456800, "-1234567890123456800"),
+    ],
+)
+def test_integers_javascript_keeps_are_accepted(value, expected):
+    assert canonical_json({"n": value}) == '{"n":' + expected + "}"
 
 
 def test_exponent_has_no_leading_zeros():
@@ -66,3 +93,24 @@ def test_non_finite_is_refused():
 def test_booleans_are_not_numbers():
     # bool subclasses int in Python; the obvious ordering emits 1 and 0.
     assert canonical_json({"t": True, "f": False}) == '{"t":true,"f":false}'
+
+
+@pytest.mark.parametrize(
+    "value, expected",
+    # Expected text is JSON.stringify's, from node.
+    [
+        (2.0**-24, "5.960464477539063e-8"),
+        (2.0**-25, "2.9802322387695312e-8"),
+        (2.0**-1017, "7.120236347223045e-307"),
+        (2.0**-1007, "7.291122019556398e-304"),
+        (2.0**-1074, "5e-324"),
+        (2.0**-1022, "2.2250738585072014e-308"),
+        (2.0**1023, "8.98846567431158e+307"),
+        (2.0**-44, "5.684341886080802e-14"),
+        (562949953421312.25, "562949953421312.2"),
+        (1125899906842624.25, "1125899906842624.2"),
+    ],
+)
+def test_powers_of_two_and_ties_match_javascript(value, expected):
+    assert js_number(value) == expected
+    assert js_number(-value) == "-" + expected

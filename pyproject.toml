@@ -29,13 +29,11 @@ dependencies = []
 # that already had gcc, cmake and ninja. Post-quantum is therefore opt-in.
 pq = ["liboqs-python>=0.16.0"]
 
-# secp256k1. python-ecdsa is pure Python with no build step, unlike coincurve
-# (libsecp256k1) which needs a C toolchain - and which rejects the high-S
-# signatures the ledger produces freely, so it would fail on roughly half of
-# them.
-# 0.19.2 is the first release with the fix for CVE-2026-33936 (DER parsing
-# denial of service).
-ec = ["ecdsa>=0.19.2"]
+# secp256k1. cryptography ships prebuilt wheels and uses OpenSSL, which accepts
+# the high-S signatures the ledger produces freely; coincurve (libsecp256k1)
+# rejects them. Deterministic signing needs OpenSSL 3.2 or later, which the
+# wheels include.
+ec = ["cryptography>=49.0.0"]
 dev = ["pytest>=7.0"]
 
 [project.urls]

@@ -99,7 +99,7 @@ def validate(phrase: str) -> str:
     bits = ""
     for position, word in enumerate(words, start=1):
         if word not in index:
-            raise ValueError(f'word {position} ("{word}") is not in the BIP-39 English wordlist')
+            raise ValueError(f"word {position} is not in the BIP-39 English wordlist")
         bits += format(index[word], "011b")
 
     checksum_bits = len(words) // 3

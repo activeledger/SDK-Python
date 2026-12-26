@@ -11,9 +11,8 @@ Needs the ``[ec]`` extra::
 
     pip install 'activeledger[ec]'
 
-``python-ecdsa`` is pure Python with no build step, unlike ``coincurve``
-(libsecp256k1), which needs a C toolchain -- and which, unlike this, rejects
-high-S signatures the ledger produces freely.
+Uses ``cryptography``, which ships prebuilt wheels and signs and verifies
+through OpenSSL, as the ledger does.
 """
 
 from __future__ import annotations
@@ -25,8 +24,14 @@ from typing import Optional
 from .keys import KeyType
 
 try:
-    from ecdsa import SECP256k1, SigningKey, VerifyingKey
-    from ecdsa.util import sigdecode_der, sigencode_der
+    from cryptography.exceptions import InvalidSignature
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from cryptography.hazmat.primitives.asymmetric.utils import (
+        decode_dss_signature,
+        encode_dss_signature,
+    )
+    from cryptography.hazmat.primitives.hashes import SHA256
+    from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
     _AVAILABLE = True
 except ImportError:  # pragma: no cover - exercised by test_no_ec_installed
@@ -42,7 +47,7 @@ PRIVATE_KEY_SIZE = 32
 
 _MISSING = (
     "secp256k1 support needs the 'ec' extra: pip install 'activeledger[ec]'. "
-    "It installs python-ecdsa, which is pure Python and has no build step."
+    "It installs cryptography, which has prebuilt wheels."
 )
 
 
@@ -51,12 +56,15 @@ def _require() -> None:
         raise ImportError(_MISSING)
 
 
-def _order() -> int:
-    return SECP256k1.order
+#: The group order of secp256k1.
+_ORDER = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141
 
 
-def _half_order() -> int:
-    return SECP256k1.order // 2
+def _encode_point(key: "ec.EllipticCurvePublicKey", compressed: bool) -> bytes:
+    return key.public_bytes(
+        Encoding.X962,
+        PublicFormat.CompressedPoint if compressed else PublicFormat.UncompressedPoint,
+    )
 
 
 def _der_s(signature: bytes) -> int:
@@ -76,7 +84,7 @@ def is_high_s(signature: bytes) -> bool:
     """
     _require()
     try:
-        return _der_s(signature) > _half_order()
+        return _der_s(signature) > _ORDER // 2
     except (IndexError, ValueError):
         return False
 
@@ -90,10 +98,10 @@ def is_high_s_base64(signature: str) -> bool:
         return False
 
 
-def _sigencode_der_low_s(r: int, s: int, order: int) -> bytes:
-    """DER-encodes with S folded into the lower half of the order.
+def _low_s(signature: bytes) -> bytes:
+    """Re-encodes a DER signature with S folded into the lower half of the order.
 
-    ``python-ecdsa`` does NOT normalise, and it matters: without this, 4 of
+    ``cryptography`` does NOT normalise, and it matters: without this, 4 of
     the 12 published vectors come out high-S and differ from the canonical
     form. Measured, not assumed.
 
@@ -104,7 +112,8 @@ def _sigencode_der_low_s(r: int, s: int, order: int) -> bytes:
     against those roughly half the time, which reads as flakiness rather than
     as a signature format problem.
     """
-    return sigencode_der(r, order - s if s > order // 2 else s, order)
+    r, s = decode_dss_signature(signature)
+    return encode_dss_signature(r, _ORDER - s if s > _ORDER // 2 else s)
 
 
 class Secp256k1KeyPair:
@@ -112,8 +121,8 @@ class Secp256k1KeyPair:
 
     def __init__(
         self,
-        verifying: "VerifyingKey",
-        signing: Optional["SigningKey"],
+        verifying: "ec.EllipticCurvePublicKey",
+        signing: Optional["ec.EllipticCurvePrivateKey"],
         public_bytes: bytes,
     ) -> None:
         self._verifying = verifying
@@ -131,13 +140,13 @@ class Secp256k1KeyPair:
         permanently. The ledger accepts either form.
         """
         _require()
-        signing = SigningKey.generate(curve=SECP256k1)
-        verifying = signing.get_verifying_key()
+        signing = ec.generate_private_key(ec.SECP256K1())
+        verifying = signing.public_key()
 
         return cls(
             verifying,
             signing,
-            verifying.to_string("compressed" if compressed else "uncompressed"),
+            _encode_point(verifying, compressed),
         )
 
     @classmethod
@@ -167,18 +176,18 @@ class Secp256k1KeyPair:
             )
 
         scalar = int.from_bytes(seed, "big")
-        if scalar == 0 or scalar >= _order():
+        if scalar == 0 or scalar >= _ORDER:
             raise ValueError(
                 "seed is not a valid secp256k1 private key - the scalar must be in [1, n-1]"
             )
 
-        signing = SigningKey.from_string(seed, curve=SECP256k1)
-        verifying = signing.get_verifying_key()
+        signing = ec.derive_private_key(scalar, ec.SECP256K1())
+        verifying = signing.public_key()
 
         pair = cls(
             verifying,
             signing,
-            verifying.to_string("compressed" if compressed else "uncompressed"),
+            _encode_point(verifying, compressed),
         )
         return pair
 
@@ -220,10 +229,8 @@ class Secp256k1KeyPair:
         _check_public(raw)
 
         try:
-            verifying = VerifyingKey.from_string(raw, curve=SECP256k1)
-        except Exception as exc:
-            # ecdsa rejects a point that is not on the curve, but with a bare
-            # AssertionError subclass; an off-curve key is a bad value.
+            verifying = ec.EllipticCurvePublicKey.from_encoded_point(ec.SECP256K1(), raw)
+        except ValueError as exc:
             raise ValueError(f"secp256k1 public key is not a point on the curve: {exc}") from exc
 
         return cls(verifying, None, raw)
@@ -239,12 +246,13 @@ class Secp256k1KeyPair:
                 f"secp256k1 private key is {len(scalar)} bytes, expected {PRIVATE_KEY_SIZE}"
             )
 
-        signing = SigningKey.from_string(scalar, curve=SECP256k1)
+        value = int.from_bytes(scalar, "big")
+        if value == 0 or value >= _ORDER:
+            raise ValueError("secp256k1 private key must be a scalar in [1, n-1]")
+        signing = ec.derive_private_key(value, ec.SECP256K1())
         # Compare points, not strings: the stored public key may be the
         # compressed or the uncompressed form of the same point.
-        if signing.verifying_key.to_string("compressed") != pair._verifying.to_string(
-            "compressed"
-        ):
+        if _encode_point(signing.public_key(), True) != _encode_point(pair._verifying, True):
             raise ValueError("secp256k1 private key does not match the public key")
         pair._signing = signing
         return pair
@@ -264,7 +272,7 @@ class Secp256k1KeyPair:
     def private_key(self) -> str:
         """The private scalar, ``0x``-prefixed hex, always 32 bytes.
 
-        Left-padded by ``to_string()``: a value that dropped a leading zero
+        Left-padded: a value that dropped a leading zero
         byte -- which happens to roughly one key in 400 -- is a different
         scalar to anything that reads it strictly.
         """
@@ -272,7 +280,8 @@ class Secp256k1KeyPair:
             raise ValueError(
                 "This key pair has no private key - it was created for verification only"
             )
-        return "0x" + self._signing.to_string().hex()
+        scalar = self._signing.private_numbers().private_value
+        return "0x" + scalar.to_bytes(PRIVATE_KEY_SIZE, "big").hex()
 
     @property
     def can_sign(self) -> bool:
@@ -295,9 +304,7 @@ class Secp256k1KeyPair:
                 "This key pair has no private key - it was created for verification only"
             )
 
-        return self._signing.sign_deterministic(
-            message, hashfunc=hashlib.sha256, sigencode=_sigencode_der_low_s
-        )
+        return _low_s(self._signing.sign(message, ec.ECDSA(SHA256(), deterministic_signing=True)))
 
     def verify(self, message: bytes, signature: bytes) -> bool:
         """Verifies a signature, accepting HIGH-S as well as low.
@@ -308,21 +315,18 @@ class Secp256k1KeyPair:
         signatures, and the half that succeeded would make it look like an
         intermittent fault rather than a crypto one.
 
-        ``python-ecdsa`` is permissive here by default -- measured against the
-        published vectors, it accepts all 7 high-S cases -- unlike
-        libsecp256k1 and ``k256``, which reject them. That is why this SDK
-        uses it.
+        ``cryptography`` verifies through OpenSSL too, so it accepts both,
+        unlike libsecp256k1 and ``k256``, which reject high-S.
 
         Returns ``False`` rather than raising for malformed input: a caller
         checking a signature wants a yes or a no, and a signature of the wrong
         shape is a no.
         """
         try:
-            return self._verifying.verify(
-                signature, message, hashfunc=hashlib.sha256, sigdecode=sigdecode_der
-            )
-        except Exception:
+            self._verifying.verify(signature, message, ec.ECDSA(SHA256()))
+        except (InvalidSignature, TypeError, ValueError):
             return False
+        return True
 
     def __repr__(self) -> str:
         """Never prints private key material."""

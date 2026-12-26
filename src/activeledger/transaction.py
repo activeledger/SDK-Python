@@ -177,6 +177,12 @@ class TransactionBuilder:
             raise ValueError("namespace is required")
         if self._contract is None:
             raise ValueError("contract is required")
+        if not isinstance(self._contract, str) or not self._contract:
+            raise ValueError("contract must be a non-empty string")
+        for section, streams in (("$i", self._inputs), ("$o", self._outputs)):
+            for label, payload in streams.items():
+                if not isinstance(payload.get("$stream"), (str, type(None))):
+                    raise ValueError(f"$stream in {section}[{label!r}] must be a string")
         if not self._signers:
             raise ValueError("at least one input with a signing key is required")
 
